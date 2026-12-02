@@ -1,0 +1,75 @@
+{
+  "format_version": "1.10.0",
+  "animations": {
+    "animation.attachable.cancel_first_person_attack": {
+      "loop": true,
+      "animation_length": 1,
+      "blend_weight": "context.is_first_person && context.item_slot == 'main_hand' && variable.attack_time > 0.0 ? 1.0 : 0.0",
+      "bones": {
+        "fp_cancel_ungrip": {
+          "position": [
+            1,
+            7,
+            0
+          ]
+        },
+        "fp_cancel_inverse_x": {
+          "rotation": [
+            "-(95.0 + (math.sin(math.sin((1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 180.0) * (1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * (1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 280.0) * -60.0))",
+            0,
+            0
+          ]
+        },
+        "fp_cancel_inverse_y": {
+          "rotation": [
+            0,
+            "-(-45.0 + (math.sin(math.sin((1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 180.0) * (1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * (1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 280.0) * 40.0))",
+            0
+          ]
+        },
+        "fp_cancel_inverse_z": {
+          "rotation": [
+            0,
+            0,
+            "-(115.0 + (math.sin(math.sin((1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 180.0) * (1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * (1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 280.0) * 20.0))"
+          ]
+        },
+        "fp_cancel_untranslate": {
+          "position": [
+            "-(math.clamp(-15.5 * math.sin(math.sin((1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 180.0) * math.clamp(variable.attack_time, 0.0, 1.0) * 112.0), -7.0, 999.0) * math.sin(math.sin((1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 180.0) * math.clamp(variable.attack_time, 0.0, 1.0) * 112.0))",
+            "-(math.sin(math.sin((1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 180.0) * (1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * (1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 200.0) * 7.5 - math.sin((1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 180.0) * math.clamp(variable.attack_time, 0.0, 1.0) * 15.0)",
+            "-(math.sin(math.sin((1.0 - math.clamp(variable.attack_time, 0.0, 1.0)) * 180.0) * math.clamp(variable.attack_time, 0.0, 1.0) * 120.0) * 1.75)"
+          ]
+        },
+        "fp_cancel_restore_z": {
+          "rotation": [
+            0,
+            0,
+            115
+          ]
+        },
+        "fp_cancel_restore_y": {
+          "rotation": [
+            0,
+            -45,
+            0
+          ]
+        },
+        "fp_cancel_restore_x": {
+          "rotation": [
+            95,
+            0,
+            0
+          ]
+        },
+        "fp_cancel_regrip": {
+          "position": [
+            -1,
+            -7,
+            0
+          ]
+        }
+      }
+    }
+  }
+}

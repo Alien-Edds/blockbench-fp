@@ -1,0 +1,157 @@
+// Optional integration check against an isolated, running Blockbench desktop instance.
+// Launch Blockbench with a disposable --userData directory and --remote-debugging-port=9229.
+// This script never connects to the user's ordinary Blockbench profile.
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+
+async function main() {
+    const targets = await (await fetch('http://127.0.0.1:9229/json/list')).json();
+    const target = targets.find(t => t.type === 'page' && /index\.html/.test(t.url));
+    if (!target) throw new Error('No Blockbench renderer on test port 9229.');
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    let serial = 0;
+    const pending = new Map();
+    ws.onmessage = message => {
+        const packet = JSON.parse(message.data);
+        if (!packet.id) return;
+        const p = pending.get(packet.id); pending.delete(packet.id);
+        packet.error ? p.reject(packet.error) : p.resolve(packet.result);
+    };
+    const send = (method, params) => new Promise((resolve, reject) => {
+        const id = ++serial; pending.set(id, {resolve, reject}); ws.send(JSON.stringify({id, method, params}));
+    });
+    const evaluate = async expression => {
+        const result = await send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
+        if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+        return result.result.value;
+    };
+    try {
+        const isolation = await evaluate(`Plugins.path.replace(/[\\\\/]plugins[\\\\/]?$/, '')`);
+        assert.equal(path.basename(isolation), 'blockbench-fp-test-profile', 'Refusing to modify a normal user profile');
+        console.log('Blockbench', await evaluate('Blockbench.version'));
+        const pluginPath = path.resolve(__dirname, '../first_person_workbench.js');
+        const loaded = await evaluate(`(async () => {
+            if (Plugins.registered.first_person_workbench) Plugins.registered.first_person_workbench.unload();
+            await new Plugin().loadFromFile({path: ${JSON.stringify(pluginPath)}, name: 'first_person_workbench.js', content: ''}, false);
+            return !!Panels.first_person_workbench;
+        })()`);
+        assert.ok(loaded, 'Plugin panel registered');
+        console.log('Panel registered');
+        const result = await evaluate(`(() => {
+            if (typeof open_dialog !== 'undefined' && open_dialog && typeof open_dialog.hide === 'function') open_dialog.hide();
+            newProject(Formats.bedrock);
+            Project.name = 'First Person Workbench Test';
+            const root = new Group({name: 'item', origin: [0,24,0], bedrock_binding: 'q.item_slot_to_bone_name(c.item_slot)'}).init();
+            new Cube({name: 'test_item', from: [-1,24,-1], to: [1,26,1]}).addTo(root).init();
+            new Animation({name: 'animation.test.idle', length: 1, loop: 'loop'}).add().select();
+            window.fpwGeometryBefore = JSON.stringify(Codecs.bedrock.compile());
+            window.fpwAnimationBefore = JSON.stringify(Animator.buildFile());
+            const vm = Panels.first_person_workbench.inside_vue;
+            vm.toggle();
+            return {active: vm.active, scale: Project.model_3d.scale.toArray(),
+                mode: Project.bedrock_animation_mode, fov: Preview.selected.camPers.fov,
+                panel: document.querySelector('#panel_first_person_workbench').textContent};
+        })()`);
+        assert.ok(result.active, JSON.stringify(result));
+        assert.deepEqual(result.scale, [0.9375, 0.9375, 0.9375]);
+        assert.equal(result.mode, 'attachable_first');
+        assert.match(result.panel, /Vanilla idle-player scale/);
+        assert.doesNotMatch(result.panel, /Scale multiplier|Position offset|rotation offset/);
+        console.log('Preview enabled', JSON.stringify({scale: result.scale, fov: result.fov}));
+        const playback = await evaluate(`(() => {
+            window.fpwRootWorldBefore = Group.all[0].mesh.matrixWorld.toArray();
+            for (let i = 0; i < 120; i++) { Timeline.time = i / 20; Animator.preview(); }
+            const scale = Project.model_3d.scale.toArray();
+            Preview.selected.camPers.fov = 110;
+            Blockbench.dispatchEvent('render_frame', {});
+            return {scale, fov: Preview.selected.camPers.fov, parentName: Group.all[0].mesh.parent.name,
+                noDrift: JSON.stringify(window.fpwRootWorldBefore) === JSON.stringify(Group.all[0].mesh.matrixWorld.toArray())};
+        })()`);
+        assert.deepEqual(playback.scale, [0.9375, 0.9375, 0.9375]);
+        assert.equal(playback.noDrift, true);
+        assert.match(playback.parentName, /^fpw_owner_/);
+        assert.equal(playback.fov, result.fov);
+        const shape = await evaluate(`(() => {
+            const p = Preview.selected;
+            const canvas = p.canvas.getBoundingClientRect();
+            const cube = Cube.all[0];
+            cube.mesh.updateWorldMatrix(true, false);
+            const e = cube.mesh.matrixWorld.elements;
+            cube.mesh.geometry.computeBoundingBox();
+            const box=cube.mesh.geometry.boundingBox;
+            const origin=box.min.clone().applyMatrix4(cube.mesh.matrixWorld);
+            const edges=['x','y','z'].map(axis=>{
+                const endpoint=box.min.clone(); endpoint[axis]=box.max[axis];
+                return endpoint.applyMatrix4(cube.mesh.matrixWorld).sub(origin);
+            });
+            return {cameraAspect: p.camPers.aspect, canvasAspect: canvas.width / canvas.height,
+                canvas: [canvas.width, canvas.height], buffer: [p.canvas.width, p.canvas.height],
+                size: [p.width,p.height], edgeLengths: edges.map(v=>v.length()),
+                edgeDots: [edges[0].dot(edges[1]),edges[1].dot(edges[2]),edges[0].dot(edges[2])],
+                scale: [Math.hypot(e[0],e[1],e[2]),Math.hypot(e[4],e[5],e[6]),Math.hypot(e[8],e[9],e[10])]};
+        })()`);
+        console.log('Shape diagnostics', JSON.stringify(shape));
+        for (const axisScale of shape.scale) assert.ok(Math.abs(axisScale-0.9375)<1e-8);
+        for (const edge of shape.edgeLengths) assert.ok(Math.abs(edge-2*0.9375)<1e-8);
+        for (const dot of shape.edgeDots) assert.ok(Math.abs(dot)<1e-8);
+        assert.ok(Math.abs(shape.cameraAspect-shape.canvasAspect)<1e-8);
+        const squarePixels = await evaluate(`(() => {
+            const p=Preview.selected;
+            p.camPers.aspect=1; p.camPers.updateProjectionMatrix();
+            Blockbench.dispatchEvent('render_frame', {});
+            const bounds=p.canvas.getBoundingClientRect();
+            const a=new THREE.Vector3(-1,-1,-16).applyMatrix4(p.camPers.projectionMatrix);
+            const b=new THREE.Vector3(1,1,-16).applyMatrix4(p.camPers.projectionMatrix);
+            return {width:(b.x-a.x)*bounds.width/2, height:(b.y-a.y)*bounds.height/2, fov:p.camPers.fov};
+        })()`);
+        assert.ok(Math.abs(squarePixels.width-squarePixels.height)<1e-7);
+        assert.equal(squarePixels.fov,70);
+        console.log('Square-pixel projection verified after stale aspect recovery');
+        const reference = await evaluate(`(async () => {
+            const canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 90;
+            const ctx = canvas.getContext('2d'); ctx.fillStyle = '#abcdef'; ctx.fillRect(0,0,160,90);
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            const vm = Panels.first_person_workbench.inside_vue;
+            vm.loadReference({target: {files: [new File([blob], 'test-reference.png', {type: 'image/png'})], value: ''}});
+            await new Promise((resolve, reject) => {
+                let attempts = 0;
+                const timer = setInterval(() => {
+                    if (vm.referenceName) { clearInterval(timer); resolve(); }
+                    else if (++attempts > 50) { clearInterval(timer); reject(new Error('Reference image did not load')); }
+                }, 20);
+            });
+            const image = document.querySelector('.fpw_reference');
+            const result = {name: vm.referenceName, ratio: vm.aspect, opacity: image.style.opacity,
+                loaded: image.src.startsWith('data:image/png'), geometryUnchanged: window.fpwGeometryBefore === JSON.stringify(Codecs.bedrock.compile()),
+                animationUnchanged: window.fpwAnimationBefore === JSON.stringify(Animator.buildFile())};
+            vm.clearReference();
+            return result;
+        })()`);
+        assert.equal(reference.name, 'test-reference.png');
+        assert.equal(reference.ratio, 16/9);
+        assert.equal(reference.opacity, '0.5');
+        assert.equal(reference.loaded, true);
+        assert.equal(reference.geometryUnchanged, true);
+        assert.equal(reference.animationUnchanged, true);
+        console.log('Screenshot overlay and unchanged geometry/animation exports verified');
+        const image = await send('Page.captureScreenshot', {format: 'png'});
+        const screenshot = path.resolve(__dirname, '../artifacts/desktop-smoke.png');
+        fs.mkdirSync(path.dirname(screenshot), {recursive: true});
+        fs.writeFileSync(screenshot, Buffer.from(image.data, 'base64'));
+        console.log('Screenshot:', screenshot);
+        const stopped = await evaluate(`(() => {
+            Panels.first_person_workbench.inside_vue.toggle();
+            return {active: Panels.first_person_workbench.inside_vue.active,
+                mode: Project.bedrock_animation_mode, scale: Project.model_3d.scale.toArray(),
+                overlay: !!document.querySelector('.fpw_overlay'), zoom: Preview.selected.controls.enableZoom};
+        })()`);
+        assert.equal(stopped.active, false);
+        assert.equal(stopped.overlay, false);
+        assert.equal(stopped.mode, 'entity');
+        assert.equal(stopped.zoom, true);
+        console.log('Restoration verified');
+    } finally { ws.close(); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

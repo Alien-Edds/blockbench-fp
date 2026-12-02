@@ -1,0 +1,14 @@
+{
+  "name": "blockbench-first-person-workbench",
+  "version": "0.2.1",
+  "private": true,
+  "description": "Automatic vanilla idle-player frames for Bedrock attachable animation previews.",
+  "scripts": {
+    "build": "node tools/build-distribution.cjs",
+    "check": "node --check first_person_workbench.js",
+    "test": "node --test tests/*.test.cjs"
+  },
+  "devDependencies": {
+    "three": "0.170.0"
+  }
+}

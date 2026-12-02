@@ -1,0 +1,104 @@
+{
+  "format_version": "1.16.0",
+  "minecraft:geometry": [
+    {
+      "description": {
+        "identifier": "geometry.attachable.attack_cancel_helpers",
+        "texture_width": 16,
+        "texture_height": 16
+      },
+      "bones": [
+        {
+          "name": "fp_cancel_ungrip",
+          "binding": "q.item_slot_to_bone_name(c.item_slot)",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_cancel_inverse_x",
+          "parent": "fp_cancel_ungrip",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_cancel_inverse_y",
+          "parent": "fp_cancel_inverse_x",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_cancel_inverse_z",
+          "parent": "fp_cancel_inverse_y",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_cancel_untranslate",
+          "parent": "fp_cancel_inverse_z",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_cancel_restore_z",
+          "parent": "fp_cancel_untranslate",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_cancel_restore_y",
+          "parent": "fp_cancel_restore_z",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_cancel_restore_x",
+          "parent": "fp_cancel_restore_y",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_cancel_regrip",
+          "parent": "fp_cancel_restore_x",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        },
+        {
+          "name": "fp_content",
+          "parent": "fp_cancel_regrip",
+          "pivot": [
+            0,
+            24,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}
