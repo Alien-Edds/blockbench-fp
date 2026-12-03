@@ -31,6 +31,16 @@ function setup({multi = false} = {}) {
         for (const g of project.groups) {
             g.mesh.position.fromArray(g.origin).add(g.sampleOffset);
             g.mesh.rotation.set(...g.rotation.map(n => n*Math.PI/180), 'ZYX');
+            if (g.animator) {
+                const p = g.animator.interpolate('position');
+                const r = g.animator.interpolate('rotation');
+                if (p) g.mesh.position.add(new THREE.Vector3(...p));
+                if (r) {
+                    g.mesh.rotation.x += r[0]*Math.PI/180;
+                    g.mesh.rotation.y += r[1]*Math.PI/180;
+                    g.mesh.rotation.z += r[2]*Math.PI/180;
+                }
+            }
             g.mesh.scale.set(1,1,1);
             g.mesh.updateMatrix();
         }
@@ -41,12 +51,17 @@ function setup({multi = false} = {}) {
         THREE, Project: project, Format: {id: 'bedrock'}, Preview: {selected: preview},
         Codecs: {bedrock: {compile() { return project.model_3d.scale.toArray(); }}},
         Group: {all: project.groups}, Canvas: {updateAllBones: resetMeshes},
-        document: {createElement: element}, Transformer: {updateSelection() {}},
+        document: {createElement: element}, Transformer: {updateSelection() { this.center(); }, center() {
+            if (api.Toolbox.selected.id === 'move_tool') {
+                this.rotation_ref = api.BarItems.transform_space.value === 'global' ? undefined : api.Group.first_selected?.mesh.parent;
+            }
+        }},
+        Toolbox: {selected: {id: 'move_tool'}},
         Modes: {animate: true, options: {animate: {select() { api.Modes.animate = true; emit('select_mode'); }}}},
         Animator: {MolangParser: {global_variables: globals}, preview() {
             resetMeshes(); project.model_3d.scale.set(1,1,1); emit('display_animation_frame');
         }},
-        BarItems: {bedrock_animation_mode: {
+        BarItems: {transform_space: {value: 'parent', set(value) { this.value = value; }}, bedrock_animation_mode: {
             value: 'entity', set(v) { this.value = v; }, onChange() {
                 if (api.Project.bedrock_animation_mode === this.value) return;
                 api.Project.bedrock_animation_mode = this.value;
@@ -82,6 +97,144 @@ function closeVector(actual, expected) {
     actual.forEach((v,i) => assert.ok(Math.abs(v-expected[i]) < 1e-8, `${actual} != ${expected}`));
 }
 
+function animateBone(h, g) {
+    const edits = [];
+    const animator = {
+        position: [], rotation: [], muted: {}, select() {},
+        interpolate(channel) {
+            const k = this[channel].find(k => k.time === h.api.Timeline.time);
+            return k ? ['x', 'y', 'z'].map(axis => k.data_points[0][axis]) : false;
+        },
+        createKeyframe(value, time, channel) {
+            const key = {time, channel, data_points: [value], extend(data) { this.data_points = data.data_points; }};
+            this[channel].push(key); return key;
+        }
+    };
+    g.animator = animator;
+    h.api.Group.first_selected = g;
+    h.api.Animation = {selected: {getBoneAnimator: () => animator}};
+    h.api.Timeline = {time: 0.5, pause() {}, snapTime: t => t, setTime(t) { this.time = t; }};
+    h.api.Undo = {initEdit(data) { edits.push({before: JSON.stringify(data)}); }, finishEdit(label, data) {
+        edits.at(-1).after = JSON.stringify(data); edits.at(-1).label = label;
+    }};
+    return {animator, edits};
+}
+
+test('every owner override is preview-only and Default restores authored binding and named-root behavior', () => {
+    const h = setup();
+    const bound = h.group('weapon', "'leftItem'");
+    const named = h.group('rightArm', '', [5,22,0]);
+    const unbound = h.group('custom', '', [0,0,0]);
+    const authored = JSON.stringify(h.project.groups.map(g => [g.bedrock_binding, g.origin, g.rotation]));
+    h.toggle();
+    const original = h.project.groups.map(g => g.mesh.matrixWorld.toArray());
+    assert.equal(h.state.ownerBones.length, 16);
+    for (const bone of h.state.ownerBones) {
+        h.state.bindingOverride = bone; h.methods.changeBinding();
+        assert.ok(h.project.groups.every(g => g.mesh.parent.name.startsWith('fpw_owner_')));
+        assert.equal(h.project.model_3d.children.filter(c => c.name.startsWith('fpw_owner_')).length, 3);
+    }
+    h.state.bindingOverride = ''; h.methods.changeBinding();
+    h.project.groups.forEach((g, i) => closeVector(g.mesh.matrixWorld.toArray(), original[i]));
+    assert.equal(unbound.mesh.parent, h.project.model_3d);
+    assert.equal(JSON.stringify(h.project.groups.map(g => [g.bedrock_binding, g.origin, g.rotation])), authored);
+    assert.equal(bound.bedrock_binding, "'leftItem'");
+    assert.equal(named.bedrock_binding, '');
+});
+
+test('centering writes reusable position and rotation keys that cancel each preview binding', () => {
+    for (const binding of ['', 'rightItem', 'leftItem', 'head', 'root']) {
+        const h = setup(); const g = h.group('weapon', "'rightItem'", [3,28,2]);
+        g.rotation = [12,23,34];
+        const {animator, edits} = animateBone(h, g);
+        h.state.bindingOverride = binding; h.toggle();
+        const depth = g.mesh.getWorldPosition(new THREE.Vector3()).z;
+        h.methods.centerBone();
+        closeVector(g.mesh.getWorldPosition(new THREE.Vector3()).toArray(), [0, h.preview.camera.position.y, depth > 0.01 ? depth : 16]);
+        assert.ok(g.mesh.getWorldQuaternion(new THREE.Quaternion()).angleTo(new THREE.Quaternion()) < 1e-7);
+        assert.equal(animator.position[0].time, 0.5); assert.equal(animator.rotation[0].time, 0.5);
+        const p = animator.position[0], r = animator.rotation[0];
+        h.methods.centerBone();
+        assert.equal(animator.position.length, 1); assert.equal(animator.rotation.length, 1);
+        assert.equal(animator.position[0], p); assert.equal(animator.rotation[0], r);
+        assert.ok(edits.every(e => e.label === 'Center bone in first-person preview'));
+        assert.deepEqual(g.origin, [3,28,2]); assert.deepEqual(g.rotation, [12,23,34]);
+    }
+});
+
+test('centering requires an active preview, bone, animation, and writable animation channels', () => {
+    const h = setup();
+    h.methods.centerBone(); assert.match(h.messages.at(-1), /Start first-person/);
+    h.api.Animation = {}; h.toggle();
+    h.methods.centerBone(); assert.match(h.messages.at(-1), /Select a bone/);
+    const g = h.group('weapon', "'rightItem'"); h.api.Group.first_selected = g;
+    h.methods.centerBone(); assert.match(h.messages.at(-1), /Select an animation/);
+    const {animator, edits} = animateBone(h, g); animator.muted.rotation = true;
+    h.methods.centerBone(); assert.match(h.messages.at(-1), /unmuted/); assert.equal(edits.length, 0);
+});
+
+test('upright movement forces only Move to global space and restores prior settings and hook', () => {
+    const h = setup(); const g = h.group('weapon', "'rightItem'");
+    h.api.Group.first_selected = g;
+    const original = h.api.Transformer.center;
+    const control = h.api.BarItems.transform_space;
+    control.set('local');
+    h.toggle();
+    assert.equal(h.state.uprightMovement, true);
+    assert.equal(control.value, 'global');
+    assert.equal(h.api.Transformer.rotation_ref, undefined);
+    h.state.uprightMovement = false; h.methods.changeMovement();
+    assert.equal(control.value, 'local');
+    h.state.uprightMovement = true; h.methods.changeMovement();
+    assert.equal(control.value, 'global');
+    h.api.Toolbox.selected.id = 'resize_tool'; h.api.Transformer.updateSelection();
+    assert.equal(control.value, 'local');
+    control.set('parent');
+    h.api.Toolbox.selected.id = 'rotate_tool'; h.api.Transformer.updateSelection();
+    assert.equal(control.value, 'parent');
+    h.api.Toolbox.selected.id = 'move_tool'; h.api.Transformer.updateSelection();
+    assert.equal(control.value, 'global');
+    h.toggle();
+    assert.equal(control.value, 'parent');
+    assert.equal(h.api.Transformer.center, original);
+    h.methods.changeMovement(); assert.equal(control.value, 'parent');
+});
+
+test('upright movement is optional and cleans up on project switches and unload', () => {
+    const h = setup(); h.group('weapon', "'rightItem'");
+    h.state.uprightMovement = false; h.toggle();
+    assert.equal(h.api.BarItems.transform_space.value, 'parent');
+    h.state.uprightMovement = true; h.methods.changeMovement();
+    assert.equal(h.api.BarItems.transform_space.value, 'global');
+    h.emit('unselect_project');
+    assert.equal(h.api.BarItems.transform_space.value, 'parent');
+    h.toggle(); h.metadata.onunload();
+    assert.equal(h.api.BarItems.transform_space.value, 'parent');
+    assert.doesNotMatch(h.template, /Compare with Bedrock|screenshot|Crosshair|safe frame|opacity|type="file"/);
+    assert.equal(h.elements.filter(e => e.className?.startsWith('fpw_')).length, 0);
+});
+
+test('attack generation validates the saved binding and subtree before editing any data', () => {
+    const h = setup();
+    class Bone {}
+    Bone.all = h.project.groups; h.api.Group = Bone;
+    h.api.Format.id = 'java_block';
+    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /Bedrock attachable/);
+    h.api.Format.id = 'bedrock'; h.project.multi_file_ruleset = true;
+    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /standalone/);
+    h.project.multi_file_ruleset = false;
+    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /Select the attachable bone/);
+    const root = h.group('weapon', "'leftItem'");
+    Object.setPrototypeOf(root, Bone.prototype); Bone.first_selected = root;
+    h.state.bindingOverride = 'rightItem';
+    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /saved main-hand/);
+    root.bedrock_binding = "'rightItem'";
+    const child = h.group('child', "'head'"); child.parent = root;
+    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /descendant bindings/);
+    assert.equal(h.project.groups.length, 2);
+    assert.equal(root.parent, 'root'); assert.equal(root.bedrock_binding, "'rightItem'");
+});
+
 test('uses automatic vanilla scale with no calibration controls or scale drift', () => {
     const h = setup(); h.toggle();
     for (let i=0; i<120; i++) h.api.Animator.preview();
@@ -93,7 +246,7 @@ test('pins the 70 degree hand projection independently of editor FOV and viewpor
     const h = setup(); h.toggle(); h.preview.camPers.fov = 110; h.emit('render_frame');
     assert.equal(h.preview.camPers.fov, 70);
     h.preview.canvas.getBoundingClientRect = () => ({width:960,height:720});
-    h.state.aspect = 4/3; h.methods.refresh();
+    h.preview.aspect_ratio = 4/3; h.preview.resize(); h.methods.refresh();
     assert.equal(h.preview.aspect_ratio, 4/3); assert.equal(h.preview.camPers.fov, 70);
     assert.equal(h.preview.controls.enableZoom, false);
 });
