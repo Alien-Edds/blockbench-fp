@@ -42,7 +42,7 @@ async function main() {
         const result = await evaluate(`(() => {
             if (typeof open_dialog !== 'undefined' && open_dialog && typeof open_dialog.hide === 'function') open_dialog.hide();
             newProject(Formats.bedrock);
-            Project.name = 'First Person Workbench Test';
+            Project.name = 'Bedrock First Person Preview Test';
             const root = new Group({name: 'item', origin: [0,24,0], bedrock_binding: 'q.item_slot_to_bone_name(c.item_slot)'}).init();
             new Cube({name: 'test_item', from: [-1,24,-1], to: [1,26,1]}).addTo(root).init();
             new Animation({name: 'animation.test.idle', length: 1, loop: 'loop'}).add().select();
@@ -109,55 +109,6 @@ async function main() {
         assert.ok(Math.abs(squarePixels.width-squarePixels.height)<1e-7);
         assert.equal(squarePixels.fov,70);
         console.log('Square-pixel projection verified after stale aspect recovery');
-        const movement = await evaluate(`(() => {
-            const vm = Panels.first_person_workbench.inside_vue;
-            const root = Group.all[0];
-            root.select();
-            Timeline.setTime(0.5);
-            BarItems.move_tool.select();
-            vm.uprightMovement = false; vm.changeMovement();
-            BarItems.transform_space.set('local');
-            Transformer.updateSelection();
-            const native = BarItems.transform_space.value;
-            vm.uprightMovement = true; vm.changeMovement();
-            const upright = BarItems.transform_space.value === 'global' && !Transformer.rotation_ref;
-            const start = root.mesh.getWorldPosition(new THREE.Vector3());
-            const module = TransformerModule.active;
-            module.previous_value = 0;
-            module.onStart({});
-            module.onMove({point: new THREE.Vector3(0,1,0), axis: 'y', axis_number: 1, value: 1});
-            module.onEnd({keep_changes: true, has_changed: true});
-            const delta = root.mesh.getWorldPosition(new THREE.Vector3()).sub(start).toArray();
-            Undo.undo();
-            vm.uprightMovement = false; vm.changeMovement();
-            const restored = BarItems.transform_space.value;
-            vm.uprightMovement = true; vm.changeMovement();
-            BarItems.rotate_tool.select();
-            Transformer.updateSelection(); // Run the selection update normally queued for the next UI tick.
-            const rotateSpace = BarItems.transform_space.value;
-            BarItems.move_tool.select();
-            Transformer.updateSelection();
-            const moveAgain = BarItems.transform_space.value;
-            const result = {native, upright, delta, restored, rotateSpace, moveAgain,
-                noOverlay: !document.querySelector('.fpw_overlay, .fpw_reference, .fpw_crosshair'),
-                geometryUnchanged: window.fpwGeometryBefore === JSON.stringify(Codecs.bedrock.compile()),
-                animationUnchanged: window.fpwAnimationBefore === JSON.stringify(Animator.buildFile())};
-            // Keep local as the preference restored when the preview stops.
-            return result;
-        })()`);
-        assert.equal(movement.native, 'local');
-        assert.equal(movement.upright, true);
-        assert.ok(Math.abs(movement.delta[0]) < 1e-6);
-        assert.ok(Math.abs(movement.delta[1] - 0.9375) < 1e-6);
-        assert.ok(Math.abs(movement.delta[2]) < 1e-6);
-        assert.equal(movement.restored, 'local');
-        assert.equal(movement.rotateSpace, 'local');
-        assert.equal(movement.moveAgain, 'global');
-        assert.equal(movement.noOverlay, true);
-        assert.equal(movement.geometryUnchanged, true);
-        assert.equal(movement.animationUnchanged, true);
-        assert.doesNotMatch(result.panel, /Compare with Bedrock|Load screenshot|safe frame/);
-        console.log('Upright native Move drag, toggle, tool switching, and unchanged exports verified');
         const centering = await evaluate(`(() => {
             const vm = Panels.first_person_workbench.inside_vue;
             const root = Group.all[0];
@@ -211,6 +162,34 @@ async function main() {
         assert.equal(centering.binding, 'q.item_slot_to_bone_name(c.item_slot)');
         console.log('All binding overrides, upright centering, descendant transforms, key reuse, and undo verified');
         const image = await send('Page.captureScreenshot', {format: 'png'});
+        const layouts = await evaluate(`(() => {
+            const panel = Panels.first_person_workbench.node;
+            const body = Panels.first_person_workbench.inside_vue.$el;
+            const originalStyle = panel.style.cssText;
+            const results = [];
+            try {
+                for (const width of [180, 240, 360]) for (const height of [140, 240, 560]) {
+                    Object.assign(panel.style, {width: width + 'px', height: height + 'px', flex: 'none', minHeight: '0'});
+                    const children = [...body.children].filter(e => e.getBoundingClientRect().height);
+                    const overlaps = children.some((element, i) => {
+                        const next = children[i + 1];
+                        if (!next) return false;
+                        const range = document.createRange();
+                        range.selectNodeContents(element);
+                        return range.getBoundingClientRect().bottom > next.getBoundingClientRect().top + 1;
+                    });
+                    results.push({width, height, overlaps, horizontalOverflow: body.scrollWidth > body.clientWidth + 1,
+                        fontSize: getComputedStyle(body.querySelector('.fpw_hint')).fontSize});
+                }
+            } finally { panel.style.cssText = originalStyle; }
+            return results;
+        })()`);
+        for (const layout of layouts) {
+            assert.equal(layout.overlaps, false, 'Text overlap: ' + JSON.stringify(layout));
+            assert.equal(layout.horizontalOverflow, false, 'Horizontal overflow: ' + JSON.stringify(layout));
+            assert.equal(layout.fontSize, '11px');
+        }
+        console.log('Panel text wraps without overlap at nine sidebar sizes');
         const screenshot = path.resolve(__dirname, '../artifacts/desktop-smoke.png');
         fs.mkdirSync(path.dirname(screenshot), {recursive: true});
         fs.writeFileSync(screenshot, Buffer.from(image.data, 'base64'));
@@ -219,74 +198,13 @@ async function main() {
             Panels.first_person_workbench.inside_vue.toggle();
             return {active: Panels.first_person_workbench.inside_vue.active,
                 mode: Project.bedrock_animation_mode, scale: Project.model_3d.scale.toArray(),
-                moveSpace: BarItems.transform_space.value, overlay: !!document.querySelector('.fpw_overlay'), zoom: Preview.selected.controls.enableZoom};
+                overlay: !!document.querySelector('.fpw_overlay'), zoom: Preview.selected.controls.enableZoom};
         })()`);
         assert.equal(stopped.active, false);
         assert.equal(stopped.overlay, false);
         assert.equal(stopped.mode, 'entity');
         assert.equal(stopped.zoom, true);
-        assert.equal(stopped.moveSpace, 'local');
         console.log('Restoration verified');
-        const generation = await evaluate(`(() => {
-            newProject(Formats.bedrock);
-            const root = new Group({name: 'weapon', origin: [3,29,-2], rotation: [12,23,34],
-                bedrock_binding: 'q.item_slot_to_bone_name(c.item_slot)'}).init();
-            new Cube({from: [2,28,-3], to: [4,30,-1]}).addTo(root).init();
-            const other = new Group({name: 'other', origin: [0,24,0], bedrock_binding: "'leftItem'"}).init();
-            const idle = new Animation({name: 'animation.test.hold', length: 1, loop: 'loop'}).add().select();
-            const ba = idle.getBoneAnimator(root);
-            ba.createKeyframe({x:2,y:3,z:4}, 0, 'position', false, false);
-            ba.createKeyframe({x:5,y:6,z:7}, 0, 'rotation', false, false);
-            const beforeGeometry = JSON.stringify(Codecs.bedrock.compile());
-            const beforeAnimation = JSON.stringify(Animator.buildFile());
-            const vm = Panels.first_person_workbench.inside_vue;
-            root.select(); vm.toggle();
-            const beforeWorld = root.mesh.matrixWorld.toArray();
-            vm.createAttackCancellation();
-            const generated = Animation.selected;
-            const exported = Animator.buildFile().animations[generated.name];
-            const groups = Group.all.filter(g => g.name.startsWith('fp_cancel_'));
-            const hierarchy = groups.map(g => ({name:g.name, parent:g.parent?.name || 'root',
-                origin:g.origin.slice(), binding:g.bedrock_binding}));
-            const generatedGeometry = Codecs.bedrock.compile();
-            idle.playing = true; Animator.preview();
-            const afterWorld = root.mesh.matrixWorld.toArray();
-            const rootIntact = root.name === 'weapon' && root.origin.join() === '3,29,-2' &&
-                root.rotation.join() === '12,23,34' && !root.bedrock_binding && root.parent === groups.at(-1);
-            const otherIntact = other.bedrock_binding === "'leftItem'" && other.parent === 'root';
-            const setup = JSON.parse(vm.attackSetup);
-            root.select(); vm.createAttackCancellation();
-            const noDuplicate = Group.all.length === 11 && Animation.all.length === 2;
-            Undo.undo(); Animator.preview();
-            const undone = {groups:Group.all.length, animations:Animation.all.length,
-                binding:Group.all.find(g => g.name === 'weapon')?.bedrock_binding,
-                geometry:JSON.stringify(Codecs.bedrock.compile()) === beforeGeometry,
-                animation:JSON.stringify(Animator.buildFile()) === beforeAnimation};
-            Undo.redo(); Animator.preview();
-            const redone = {groups:Group.all.length, animations:Animation.all.length,
-                boneCount:Object.keys(Animator.buildFile().animations[generated.name]?.bones || {}).length};
-            if (vm.active) vm.toggle();
-            return {name:generated.name, exported, generatedGeometry, hierarchy, beforeWorld, afterWorld,
-                rootIntact, otherIntact, setup, noDuplicate, undone, redone};
-        })()`);
-        assert.equal(generation.name, 'animation.attachable.cancel_first_person_attack');
-        const expected = require('../attack_cancel/cancel_first_person_attack.animation.json').animations[generation.name];
-        assert.deepEqual(generation.exported, expected);
-        assert.equal(generation.hierarchy.length, 9);
-        generation.hierarchy.forEach((g, i) => {
-            assert.deepEqual(g.origin, [0,24,0]);
-            assert.equal(g.parent, i ? generation.hierarchy[i-1].name : 'root');
-            assert.equal(g.binding, i ? '' : 'q.item_slot_to_bone_name(c.item_slot)');
-        });
-        generation.beforeWorld.forEach((v,i) => assert.ok(Math.abs(v-generation.afterWorld[i]) < 1e-6));
-        assert.equal(generation.rootIntact, true);
-        assert.equal(generation.otherIntact, true);
-        assert.equal(generation.noDuplicate, true);
-        assert.equal(generation.setup.animations.fp_cancel_attack, generation.name);
-        assert.match(generation.setup.scripts.pre_animation[0], /context.owning_entity->variable.attack_time/);
-        assert.deepEqual(generation.undone, {groups:2, animations:1, binding:'q.item_slot_to_bone_name(c.item_slot)', geometry:true, animation:true});
-        assert.deepEqual(generation.redone, {groups:11, animations:2, boneCount:9});
-        console.log('Attack-cancel generation, exact formulas, idle pose, binding transfer, duplicate guard, and undo/redo verified');
     } finally { ws.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

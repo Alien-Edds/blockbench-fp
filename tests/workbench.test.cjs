@@ -173,68 +173,6 @@ test('centering requires an active preview, bone, animation, and writable animat
     h.methods.centerBone(); assert.match(h.messages.at(-1), /unmuted/); assert.equal(edits.length, 0);
 });
 
-test('upright movement forces only Move to global space and restores prior settings and hook', () => {
-    const h = setup(); const g = h.group('weapon', "'rightItem'");
-    h.api.Group.first_selected = g;
-    const original = h.api.Transformer.center;
-    const control = h.api.BarItems.transform_space;
-    control.set('local');
-    h.toggle();
-    assert.equal(h.state.uprightMovement, true);
-    assert.equal(control.value, 'global');
-    assert.equal(h.api.Transformer.rotation_ref, undefined);
-    h.state.uprightMovement = false; h.methods.changeMovement();
-    assert.equal(control.value, 'local');
-    h.state.uprightMovement = true; h.methods.changeMovement();
-    assert.equal(control.value, 'global');
-    h.api.Toolbox.selected.id = 'resize_tool'; h.api.Transformer.updateSelection();
-    assert.equal(control.value, 'local');
-    control.set('parent');
-    h.api.Toolbox.selected.id = 'rotate_tool'; h.api.Transformer.updateSelection();
-    assert.equal(control.value, 'parent');
-    h.api.Toolbox.selected.id = 'move_tool'; h.api.Transformer.updateSelection();
-    assert.equal(control.value, 'global');
-    h.toggle();
-    assert.equal(control.value, 'parent');
-    assert.equal(h.api.Transformer.center, original);
-    h.methods.changeMovement(); assert.equal(control.value, 'parent');
-});
-
-test('upright movement is optional and cleans up on project switches and unload', () => {
-    const h = setup(); h.group('weapon', "'rightItem'");
-    h.state.uprightMovement = false; h.toggle();
-    assert.equal(h.api.BarItems.transform_space.value, 'parent');
-    h.state.uprightMovement = true; h.methods.changeMovement();
-    assert.equal(h.api.BarItems.transform_space.value, 'global');
-    h.emit('unselect_project');
-    assert.equal(h.api.BarItems.transform_space.value, 'parent');
-    h.toggle(); h.metadata.onunload();
-    assert.equal(h.api.BarItems.transform_space.value, 'parent');
-    assert.doesNotMatch(h.template, /Compare with Bedrock|screenshot|Crosshair|safe frame|opacity|type="file"/);
-    assert.equal(h.elements.filter(e => e.className?.startsWith('fpw_')).length, 0);
-});
-
-test('attack generation validates the saved binding and subtree before editing any data', () => {
-    const h = setup();
-    class Bone {}
-    Bone.all = h.project.groups; h.api.Group = Bone;
-    h.api.Format.id = 'java_block';
-    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /Bedrock attachable/);
-    h.api.Format.id = 'bedrock'; h.project.multi_file_ruleset = true;
-    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /standalone/);
-    h.project.multi_file_ruleset = false;
-    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /Select the attachable bone/);
-    const root = h.group('weapon', "'leftItem'");
-    Object.setPrototypeOf(root, Bone.prototype); Bone.first_selected = root;
-    h.state.bindingOverride = 'rightItem';
-    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /saved main-hand/);
-    root.bedrock_binding = "'rightItem'";
-    const child = h.group('child', "'head'"); child.parent = root;
-    h.methods.createAttackCancellation(); assert.match(h.messages.at(-1), /descendant bindings/);
-    assert.equal(h.project.groups.length, 2);
-    assert.equal(root.parent, 'root'); assert.equal(root.bedrock_binding, "'rightItem'");
-});
-
 test('uses automatic vanilla scale with no calibration controls or scale drift', () => {
     const h = setup(); h.toggle();
     for (let i=0; i<120; i++) h.api.Animator.preview();
@@ -315,10 +253,9 @@ test('stop removes owner nodes and restores native model/camera/navigation state
     assert.deepEqual(h.preview.camera.position.toArray(),[1,2,3]); assert.equal(h.preview.camPers.fov,51);
     assert.equal(h.preview.controls.enableZoom,true);
 });
-test('unsupported bindings are identified instead of guessed as main hand', () => {
+test('unsupported bindings are not guessed as main hand', () => {
     const h=setup(); const g=h.group('special','v.custom_binding'); h.toggle();
     assert.equal(g.mesh.parent,h.project.model_3d);
-    assert.ok(h.state.diagnostics.some(n=>n.includes('unsupported binding')));
 });
 test('leaving animate and changing native mode stops the preview cleanly', () => {
     const h=setup(); h.group('weapon',"'rightItem'"); h.toggle();

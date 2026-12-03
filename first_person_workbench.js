@@ -1,7 +1,9 @@
-/* First Person Workbench — standalone Blockbench plugin, no build step. */
+/* Bedrock First Person Preview — standalone Blockbench plugin, no build step. */
 (function () {
     'use strict';
     const ID = 'first_person_workbench';
+    // Embedded from bedrock first person preview.png to keep installation to one JS file.
+    const ICON = 'data:image/png;base64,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';
     // Vanilla player.entity.json scripts.scale; Cinnabar actor_publication HAND_FOV_DEGREES.
     const PLAYER_SCALE = 0.9375;
     const HAND_FOV = 70;
@@ -12,9 +14,9 @@
         'rightSleeve', 'leftArm', 'leftItem', 'leftSleeve', 'rightLeg', 'leftLeg',
         'rightPants', 'leftPants', 'cape'];
     const state = {
-        active: false, uprightMovement: true,
+        active: false,
         bindingOverride: '', ownerBones: OWNER_BONES,
-        notice: '', diagnostics: [], attackSetup: ''
+        notice: ''
     };
     const listeners = [];
     let panel, style, action, session;
@@ -104,8 +106,8 @@
     function roots() {
         return Group.all.filter(g => g.parent === 'root' || g.parent === undefined);
     }
-    function boundOwner(group, useOverride = true) {
-        if (useOverride && state.bindingOverride) return state.bindingOverride.toLowerCase();
+    function boundOwner(group) {
+        if (state.bindingOverride) return state.bindingOverride.toLowerCase();
         const binding = group.bedrock_binding?.trim();
         if (!binding) return null;
         // Resolve the vanilla slot expression and literal bone bindings without guessing
@@ -234,9 +236,7 @@
             protectGeometryExport();
             switchNativeMode('attachable_first');
             state.active = true;
-            installMovementControls();
             refresh();
-            inspect();
         } catch (error) { stop(); tell('Could not start preview: ' + error.message); }
     }
     function stop() {
@@ -246,7 +246,6 @@
             Project.bedrock_animation_mode !== 'attachable_first';
         session = undefined;
         state.active = false;
-        restoreMovementControls(previous);
         previous.wrappers.forEach(releaseWrapper);
         previous.context?.forEach(({key, descriptor}) => {
             if (descriptor) Object.defineProperty(previous.globals, key, descriptor);
@@ -300,46 +299,12 @@
         setCamera();
         Animator.preview();
     }
-    function syncMovementSpace() {
-        if (!session?.movementHook) return;
-        const hook = session.movementHook;
-        const upright = state.active && state.uprightMovement && Project === session.project &&
-            Modes.animate && Project.bedrock_animation_mode === 'attachable_first' &&
-            Toolbox.selected?.id === 'move_tool';
-        if (upright) {
-            if (hook.saved === undefined) hook.saved = hook.control.value;
-            if (hook.control.value !== 'global') hook.control.set('global');
-        } else if (hook.saved !== undefined) {
-            hook.control.set(hook.saved);
-            hook.saved = undefined;
-        }
-    }
-    function installMovementControls() {
-        const control = BarItems.transform_space;
-        if (!control) return;
-        const original = Transformer.center;
-        const wrapped = function (...args) {
-            // Use the native global Move path: it draws upright axes and converts
-            // drags back into the bone's parent space when writing position keys.
-            syncMovementSpace();
-            return original.apply(this, args);
-        };
-        session.movementHook = {control, original, wrapped};
-        Transformer.center = wrapped;
-    }
-    function restoreMovementControls(previous) {
-        const hook = previous.movementHook;
-        if (!hook) return;
-        if (hook.saved !== undefined) hook.control.set(hook.saved);
-        if (Transformer.center === hook.wrapped) Transformer.center = hook.original;
-    }
     function changeBinding() {
         if (session) {
             session.wrappers.forEach(releaseWrapper);
             session.wrappers.clear();
         }
         refresh();
-        inspect();
     }
     function centerBone() {
         if (!session || !state.active || Project !== session.project || !Modes.animate) return tell('Start first-person preview first.');
@@ -393,158 +358,27 @@
         refresh();
         tell('Centered ' + group.name + ' upright at ' + time + 's.');
     }
-    // Invert T(attack) Rz Ry Rx T(grip), then restore the neutral pose. Separate
-    // helper bones preserve multiplication order; negating one Euler triple does not.
-    // Formula source: pinned Mojang player_firstperson.animation.json attack_rotation.
-    function attackCancelChannels() {
-        const a = 'math.clamp(variable.attack_time, 0.0, 1.0)';
-        const f = `math.sin((1.0 - ${a}) * 180.0)`;
-        const swing = `math.sin(${f} * (1.0 - ${a}) * (1.0 - ${a}) * 280.0)`;
-        const sx = `math.sin(${f} * ${a} * 112.0)`;
-        const px = `math.clamp(-15.5 * ${sx}, -7.0, 999.0) * ${sx}`;
-        const py = `math.sin(${f} * (1.0 - ${a}) * (1.0 - ${a}) * 200.0) * 7.5 - ${f} * ${a} * 15.0`;
-        const pz = `math.sin(${f} * ${a} * 120.0) * 1.75`;
-        return {
-            fp_cancel_ungrip: {position: [1, 7, 0]},
-            fp_cancel_inverse_x: {rotation: [`-(95.0 + (${swing} * -60.0))`, 0, 0]},
-            fp_cancel_inverse_y: {rotation: [0, `-(-45.0 + (${swing} * 40.0))`, 0]},
-            fp_cancel_inverse_z: {rotation: [0, 0, `-(115.0 + (${swing} * 20.0))`]},
-            fp_cancel_untranslate: {position: [`-(${px})`, `-(${py})`, `-(${pz})`]},
-            fp_cancel_restore_z: {rotation: [0, 0, 115]},
-            fp_cancel_restore_y: {rotation: [0, -45, 0]},
-            fp_cancel_restore_x: {rotation: [95, 0, 0]},
-            fp_cancel_regrip: {position: [-1, -7, 0]}
-        };
-    }
-    function attackCancellationSetup(name, suffix = '') {
-        const alias = 'fp_cancel_attack' + suffix;
-        return JSON.stringify({animations: {[alias]: name}, scripts: {
-            pre_animation: ['variable.attack_time = context.owning_entity->variable.attack_time;'],
-            animate: [alias]
-        }}, null, 2);
-    }
-    function createAttackCancellation() {
-        if (!Project || Format.id !== 'bedrock') return tell('Open a Bedrock attachable model first.');
-        if (Project.multi_file_ruleset) return tell('Attack cancellation needs a standalone attachable model.');
-        let root = Group.first_selected;
-        if (!root) return tell('Select the attachable bone to protect from attack swing.');
-        while (root.parent instanceof Group) root = root.parent;
-        const generated = root.name.match(/^fp_cancel_ungrip(_\d+)?$/i);
-        if (generated) {
-            const name = 'animation.attachable.cancel_first_person_attack' + (generated[1] || '');
-            if (Animation.all.some(a => a.name === name)) state.attackSetup = attackCancellationSetup(name, generated[1]);
-            return tell('This bone already has an attack-cancel helper chain.');
-        }
-        if (boundOwner(root, false) !== 'rightitem') {
-            return tell("The selected root must have a saved main-hand slot binding or literal 'rightItem' binding. Preview overrides do not change its saved binding.");
-        }
-        const subtree = Group.all.filter(g => {
-            let parent = g.parent;
-            while (parent instanceof Group) { if (parent === root) return true; parent = parent.parent; }
-            return false;
-        });
-        if (subtree.some(g => g.bedrock_binding)) return tell('Remove descendant bindings before generating attack cancellation.');
-        const channels = attackCancelChannels();
-        const baseName = 'animation.attachable.cancel_first_person_attack';
-        let suffix = '', number = 1;
-        while (Object.keys(channels).some(name => Group.all.some(g => g.name.toLowerCase() === name + suffix)) ||
-            Animation.all.some(a => a.name === baseName + suffix)) suffix = '_' + (++number);
-        const resume = !!session;
-        const previousAnimation = Animation.selected;
-        const selected = Group.first_selected;
-        const time = Timeline.time;
-        if (resume) stop();
-        // Record the structural edit in Edit mode. Native Undo restores that mode
-        // before removing helper parents, avoiding motion-trail sampling of a
-        // temporarily incomplete hierarchy in Animate mode.
-        Modes.options.edit.select();
-        Timeline.pause();
-        const groups = [root], animations = [];
-        const aspects = {outliner: true, groups, animations, selection: true};
-        Undo.initEdit(aspects);
-        try {
-            let parent;
-            for (const name of Object.keys(channels)) {
-                const helper = new Group({name: name + suffix, origin: [0, 24, 0],
-                    bedrock_binding: parent ? '' : root.bedrock_binding});
-                groups.push(helper);
-                helper.addTo(parent || 'root').init();
-                parent = helper;
-            }
-            root.bedrock_binding = '';
-            root.addTo(parent);
-            Canvas.updateAllBones();
-            const animation = new Animation({name: baseName + suffix, loop: 'loop', length: 1,
-                blend_weight: "context.is_first_person && context.item_slot == 'main_hand' && variable.attack_time > 0.0 ? 1.0 : 0.0"});
-            animations.push(animation);
-            animation.add();
-            animation.select();
-            for (const [index, data] of Object.values(channels).entries()) {
-                const animator = animation.getBoneAnimator(groups[index + 1]);
-                for (const [channel, values] of Object.entries(data)) {
-                    // Authored Bedrock values must be mirrored into Blockbench's
-                    // keyframe coordinates; its exporter mirrors these axes back.
-                    const [x, y, z] = values.map((value, axis) => {
-                        if (!(channel === 'position' ? axis === 0 : axis < 2)) return value;
-                        return typeof value === 'number' ? -value : value.startsWith('-(') ? value.slice(1) : `-(${value})`;
-                    });
-                    animator.createKeyframe({x, y, z}, 0, channel, false, false);
-                }
-            }
-            root.select();
-            Undo.finishEdit('Create first-person attack cancellation', aspects);
-            state.attackSetup = attackCancellationSetup(animation.name, suffix);
-            tell('Created ' + animation.name + '. Export the geometry and animation, then merge the setup below into your attachable description.');
-        } catch (error) {
-            Undo.cancelEdit(true);
-            previousAnimation?.select();
-            selected?.select();
-            tell('Could not generate attack cancellation: ' + error.message);
-        } finally {
-            Timeline.setTime(time);
-            if (resume) start();
-            else { Modes.options.animate.select(); Animator.preview(); }
-        }
-    }
-    function inspect() {
-        const notes = [];
-        for (const g of roots()) {
-            const owner = boundOwner(g);
-            if (!state.bindingOverride && g.bedrock_binding && (!owner || !session?.owner.has(owner))) {
-                notes.push(g.name + ': unsupported binding ' + g.bedrock_binding + '. This root is not previewed faithfully.');
-            }
-        }
-        if (Group.all.some(g => g.bedrock_binding && !roots().includes(g))) notes.push('A descendant has a binding. Only root bindings are supported.');
-        if (!state.bindingOverride && Group.all.some(g => !g.bedrock_binding && roots().includes(g) && !session?.owner.has(g.name.toLowerCase()))) {
-            notes.push('Unmatched roots stay in the actor frame, as in the game. They are not automatically attached to a hand.');
-        }
-        notes.push('Owner: standard wide-arm player, fully equipped and idle. Swing, movement bob, use-item owner poses and custom player packs are not simulated.');
-        notes.push('Attachable animations use Blockbench playback. Full game render controllers, materials and arbitrary binding expressions remain outside this preview.');
-        state.diagnostics = notes;
-    }
     Plugin.register(ID, {
-        title: 'First Person Workbench', author: 'Blockbench FP contributors',
+        title: 'Bedrock First Person Preview', author: 'Blockbench FP contributors',
         description: 'Preview Bedrock attachables with a fixed first-person projection and automatic vanilla idle-player scale and bone frames.',
-        icon: 'view_in_ar', version: '0.4.0', min_version: '4.12.0', variant: 'both',
+        icon: ICON, version: '0.4.0', min_version: '4.12.0', variant: 'both',
         tags: ['Minecraft: Bedrock Edition', 'Animation'],
         onload() {
             style = Blockbench.addCSS(`
-                #panel_first_person_workbench .fpw_body { padding: 10px; overflow-y: auto; }
+                #panel_first_person_workbench .fpw_body { display: block; box-sizing: border-box; min-width: 0; min-height: 0; padding: 10px; overflow-y: auto; overflow-wrap: anywhere; }
                 #panel_first_person_workbench .fpw_primary { width: 100%; background: var(--color-accent); color: var(--color-accent_text); }
                 #panel_first_person_workbench .fpw_hint { font-size: 11px; color: var(--color-subtle_text); line-height: 1.5; margin: 8px 0; }
                 #panel_first_person_workbench .fpw_label { display: block; margin-top: 14px; font-weight: 600; }
-                #panel_first_person_workbench button { min-height: 28px; }
-                #panel_first_person_workbench select { width: 100%; margin: 8px 0; }
-                #panel_first_person_workbench textarea { width: 100%; min-height: 180px; margin-top: 8px; font-family: monospace; }
+                #panel_first_person_workbench button { display: block; box-sizing: border-box; width: 100%; height: auto; min-height: 28px; padding: 4px 8px; white-space: normal; line-height: 1.5; }
+                #panel_first_person_workbench select { box-sizing: border-box; width: 100%; min-width: 0; margin: 8px 0; }
             `);
             panel = new Panel(ID, {
-                name: 'First Person Workbench', icon: 'view_in_ar', condition: () => Format.id === 'bedrock',
+                name: 'Bedrock First Person Preview', icon: ICON, condition: () => Format.id === 'bedrock' && Modes.animate,
                 default_position: {slot: 'right_bar', height: 400}, resizable: true, growable: true,
                 component: {
                     data() { return state; },
                     methods: {
-                        toggle() { session ? stop() : start(); }, refresh, inspect, changeBinding, centerBone, createAttackCancellation,
-                        changeMovement() { syncMovementSpace(); Transformer.updateSelection(); }
+                        toggle() { session ? stop() : start(); }, refresh, changeBinding, centerBone
                     },
                     template: `<div class="fpw_body">
                         <button class="fpw_primary" @click="toggle">{{ active ? 'Stop first-person preview' : 'Start first-person preview' }}</button>
@@ -556,19 +390,12 @@
                         </select>
                         <p class="fpw_hint">Override all root bindings in this preview. Saved bone bindings stay unchanged.</p>
                         <button :disabled="!active" @click="centerBone">Center selected bone upright</button>
-                        <p class="fpw_hint">Writes position and rotation keys at the playhead. Centers the bone pivot at its current depth and makes it upright. Undo restores the previous pose.</p>
-                        <p class="fpw_hint"><label><input type="checkbox" v-model="uprightMovement" @change="changeMovement"> Upright position movement</label></p>
-                        <p class="fpw_hint">Keep Move axes upright in the preview, regardless of bone or binding rotation.</p>
-                        <label class="fpw_label">Attack swing cancellation</label>
-                        <button @click="createAttackCancellation">Create attack-cancel animation</button>
-                        <p class="fpw_hint">Experimental vanilla desktop, main hand. Adds 9 helper bones above the selected root and an animation. Undo removes the generated rig and restores the binding. Export both geometry and animation.</p>
-                        <details v-if="attackSetup"><summary>Attachable setup</summary><p class="fpw_hint">Merge these entries into your attachable description, keeping its existing animations and scripts. Use a different short name if fp_cancel_attack is already used. The preview shows the idle owner pose; test attacking in-game.</p><textarea aria-label="Attack cancellation attachable setup" readonly :value="attackSetup" @focus="$event.target.select()"></textarea></details>
-                        <details style="margin-top:14px"><summary @click="inspect">Supported owner state and bindings</summary><p class="fpw_hint" v-for="note in diagnostics">{{ note }}</p></details>
+                        <p class="fpw_hint">Writes position and rotation keys at the playhead. Centers the bone pivot at its current depth and makes it upright.</p>
                         <p v-if="notice" class="fpw_hint" role="status">{{ notice }}</p>
                     </div>`
                 }
             });
-            action = new Action(ID + '_toggle', {name: 'Toggle First Person Workbench', icon: 'view_in_ar',
+            action = new Action(ID + '_toggle', {name: 'Toggle Bedrock First Person Preview', icon: ICON,
                 condition: () => Format.id === 'bedrock', click() { session ? stop() : start(); }});
             MenuBar.addAction(action, 'view');
             listen('display_animation_frame', applyOwnerFrames);
@@ -577,8 +404,7 @@
                 if (Project !== session.project || !Modes.animate || Project.bedrock_animation_mode !== 'attachable_first') { stop(); return; }
                 setCamera();
             });
-            listen('select_project', () => { stop(); state.bindingOverride = ''; state.attackSetup = ''; }); listen('unselect_project', stop);
-            listen('undo', () => { state.attackSetup = ''; });
+            listen('select_project', () => { stop(); state.bindingOverride = ''; }); listen('unselect_project', stop);
             listen('select_mode', () => { if (session && !Modes.animate) stop(); });
         },
         onunload() {
