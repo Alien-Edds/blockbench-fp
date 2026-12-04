@@ -1,6 +1,6 @@
 {
   "name": "blockbench-first-person-workbench",
-  "version": "0.4.0",
+  "version": "0.5.4",
   "private": true,
   "description": "Automatic vanilla idle-player frames for Bedrock attachable animation previews.",
   "scripts": {

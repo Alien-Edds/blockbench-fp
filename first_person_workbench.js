@@ -15,7 +15,7 @@
         'rightPants', 'leftPants', 'cape'];
     const state = {
         active: false,
-        bindingOverride: '', ownerBones: OWNER_BONES,
+        bindingOverride: '', remapTarget: 'leftItem', ownerBones: OWNER_BONES,
         notice: ''
     };
     const listeners = [];
@@ -358,10 +358,168 @@
         refresh();
         tell('Centered ' + group.name + ' upright at ' + time + 's.');
     }
+    function transformAnimation(mirror) {
+        if (!session || !state.active || Project !== session.project || !Modes.animate) return tell('Start first-person preview first.');
+        const animation = Animation.selected;
+        if (!animation) return tell('Select an animation first.');
+        const channels = ['position', 'rotation'];
+        const target = state.remapTarget.toLowerCase();
+        if (!mirror && !session.owner.has(target)) return tell('Choose a destination binding.');
+        // An override applies to every root, so remapping must do the same.
+        const groups = roots();
+        const bindings = groups.map(g => boundOwner(g) || (!g.bedrock_binding ? g.name.toLowerCase() : undefined));
+        if (!groups.length || bindings.some(b => !session.owner.has(b))) return tell('Choose a supported preview binding for every root first.');
+        if (!mirror && new Set(bindings).size !== 1) return tell('Select a preview binding to remap roots with different bindings.');
+        if (!mirror && bindings[0] === target) return tell('The source and destination bindings are the same.');
+        if ((Animation.all || []).some(a => a !== animation && a.playing)) return tell('Stop other animations before transforming this animation.');
+        if (animation.blend_weight && Number(animation.blend_weight) !== 1) return tell('Use animation blend weight 1 before transforming.');
+        const existingAnimators = groups.map(g => animation.animators?.[g.uuid]);
+        // A zero-length, time-zero clip supplies a holding pose, rather than an
+        // animated delta layer. Its binding/rest offset must be reflected once.
+        const rootKeys = existingAnimators.filter(Boolean).flatMap(a => channels.flatMap(c => a[c]));
+        const holdingPose = mirror && !animation.length && rootKeys.length > 0 && rootKeys.every(k => k.time === 0);
+        const motionOnly = mirror && !holdingPose;
+        const numeric = value => Number.isFinite(Number(value));
+        const positionExpression = value => numeric(value) || (typeof value === 'string' && value.trim() &&
+            !/[;{}]|(?:^|[^=!<>])=(?!=)|\b(?:return|this|loop|for_each|break|continue|nan|infinity)\b|\bmath\.(?:random|die_roll)/i.test(value));
+        for (const animator of existingAnimators.filter(Boolean)) {
+            if (animator.rotation_global || channels.some(c => animator.muted[c])) return tell('Use unmuted transform channels and local rotation before transforming.');
+            if (channels.some(c => animator[c].some(k => k.data_points.some(p => ['x', 'y', 'z'].some(axis => !(c === 'position' ? positionExpression(p[axis]) : numeric(p[axis]))))))) {
+                return tell('Use numeric root rotation keys and simple Molang position expressions. Scripts, random values and "this" cannot be converted safely.');
+            }
+        }
+        const updates = [], additions = [];
+        const axes = ['x', 'y', 'z'];
+        const vector = values => new THREE.Vector3(...values);
+        const pointValues = point => axes.map(axis => numeric(point[axis]) ? Number(point[axis]) : point[axis]);
+        const close = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-8);
+        Timeline.pause();
+        try {
+            refresh();
+            const reflection = new THREE.Matrix4().makeScale(-1, 1, 1);
+            groups.forEach((group, i) => {
+                const mesh = group.mesh;
+                const animator = existingAnimators[i];
+                const wrapper = session.wrappers.get(group)?.wrapper;
+                if (!wrapper) throw new Error('Could not resolve the root binding.');
+                const named = !state.bindingOverride && !group.bedrock_binding;
+                const destination = mirror ? wrapper.matrix.clone() : session.owner.get(target).clone()
+                    .multiply(new THREE.Matrix4().makeTranslation(0, -24, 0));
+                const conversion = destination.invert();
+                if (holdingPose) conversion.multiply(reflection);
+                conversion.multiply(wrapper.matrix);
+                // Animation layers contain deltas, so reflect them without adding a
+                // rest-pose offset or a geometry reflection to every layer.
+                const ownerRotation = new THREE.Matrix4().extractRotation(wrapper.matrix);
+                const motionReflection = ownerRotation.clone().invert().multiply(reflection).multiply(ownerRotation);
+                const diagonal = [0, 5, 10].map(index => motionReflection.elements[index]);
+                const axisAligned = diagonal.every(value => Math.abs(Math.abs(value) - 1) < 1e-8);
+                const basePosition = mesh.fix_position?.clone() || vector(group.origin);
+                const positionMatrix = motionOnly ? motionReflection : conversion;
+                const positionOffset = motionOnly ? [0, 0, 0] : basePosition.clone().applyMatrix4(conversion).sub(basePosition).toArray();
+                const positionLinear = new THREE.Matrix3().setFromMatrix4(positionMatrix);
+                const restRotation = mesh.fix_rotation?.clone() || new THREE.Euler(...group.rotation.map(v => v * Math.PI / 180), mesh.rotation.order);
+                const sourceRotation = named ? new THREE.Euler(0, 0, 0, mesh.rotation.order) : restRotation;
+                const destinationRotation = mirror ? sourceRotation : restRotation;
+                const convert = {
+                    position(values) {
+                        // Apply the affine conversion symbolically instead of sampling Molang.
+                        return axes.map((_, row) => {
+                            let constant = positionOffset[row];
+                            const terms = [];
+                            values.forEach((value, column) => {
+                                const coefficient = positionMatrix.elements[column * 4 + row];
+                                if (Math.abs(coefficient) < 1e-12) return;
+                                if (numeric(value)) constant += Number(value) * coefficient;
+                                else terms.push({value, coefficient});
+                            });
+                            if (!terms.length) return constant;
+                            if (!constant && terms.length === 1 && terms[0].coefficient === 1) return terms[0].value;
+                            return [constant || '', ...terms.map(({value, coefficient}) =>
+                                coefficient === 1 ? '(' + value + ')' : '(' + value + ') * ' + coefficient)]
+                                .filter(value => value !== '').join(' + ');
+                        });
+                    },
+                    rotation(values) {
+                        // Axis-aligned bindings (including waist) have an exact sign
+                        // conversion that also preserves winding and interpolation.
+                        if (motionOnly && axisAligned) return values.map((value, axis) => -diagonal[axis] * value);
+                        const local = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(
+                            ...values.map((v, axis) => v * Math.PI / 180 + (motionOnly ? 0 : sourceRotation[axes[axis]])), mesh.rotation.order));
+                        const result = motionOnly ? motionReflection.clone().multiply(local).multiply(motionReflection) : conversion.clone().multiply(local);
+                        if (holdingPose) result.multiply(reflection);
+                        const euler = new THREE.Euler().setFromRotationMatrix(result, mesh.rotation.order);
+                        return axes.map((axis, index) => {
+                            const angle = (euler[axis] - (motionOnly ? 0 : destinationRotation[axis])) * 180 / Math.PI;
+                            return angle + 360 * Math.round((values[index] - angle) / 360);
+                        });
+                    }
+                };
+                for (const channel of channels) {
+                    const keys = animator?.[channel] || [];
+                    for (const key of keys) {
+                        // Retain each key object, timestamp, interpolation and pre/post points.
+                        const data_points = key.data_points.map(point => {
+                            const values = convert[channel](pointValues(point));
+                            return Object.fromEntries(axes.map((axis, index) => [axis, values[index]]));
+                        });
+                        const data = {data_points};
+                        // Convert Bezier control offsets without replacing the curve type or timing.
+                        for (const side of ['left', 'right']) {
+                            const handle = key['bezier_' + side + '_value'];
+                            if (!handle) continue;
+                            if (channel === 'position') {
+                                data['bezier_' + side + '_value'] = vector(handle).applyMatrix3(positionLinear).toArray();
+                                continue;
+                            }
+                            const point = key.data_points[side === 'left' ? 0 : key.data_points.length - 1];
+                            const original = pointValues(point);
+                            const endpoint = convert[channel](original);
+                            const control = convert[channel](original.map((v, axis) => v + handle[axis]));
+                            data['bezier_' + side + '_value'] = control.map((v, axis) => {
+                                let delta = v - endpoint[axis];
+                                if (channel === 'rotation') delta -= 360 * Math.round(delta / 360);
+                                return delta;
+                            });
+                        }
+                        if (!data_points.every(p => axes.every(axis => channel === 'position' ? positionExpression(p[axis]) : numeric(p[axis])))) throw new Error('Could not calculate finite animation transforms.');
+                        updates.push({key, data});
+                    }
+                    // A channel with no keys has an implicit rest value. Only create a single
+                    // constant key when that rest value must change to represent the result.
+                    if (!keys.length && !motionOnly) {
+                        const rest = [0, 0, 0];
+                        const values = convert[channel](rest);
+                        if (!close(values, rest)) additions.push({group, channel, values});
+                    }
+                }
+            });
+        } catch (error) {
+            return tell('Animation unchanged: ' + error.message);
+        }
+        Undo.initEdit({animations: [animation]});
+        try {
+            updates.forEach(({key, data}) => key.extend(data));
+            additions.forEach(({group, channel, values}) => {
+                const [x, y, z] = values;
+                animation.getBoneAnimator(group).createKeyframe({x, y, z, uniform: false}, 0, channel, false, false);
+            });
+            Undo.finishEdit(mirror ? 'Mirror first-person animation' : 'Remap first-person animation');
+        } catch (error) {
+            Undo.cancelEdit();
+            refresh();
+            return tell('Animation unchanged: ' + error.message);
+        }
+        if (!mirror) { state.bindingOverride = state.remapTarget; changeBinding(); }
+        else refresh();
+        tell((mirror ? (holdingPose ? 'Mirrored animation holding pose' : 'Mirrored animation motion') : 'Remapped animation to ' + state.remapTarget) +
+            ' using existing keyframes.' + (additions.length ? ' Added ' + additions.length + ' constant keys for previously unkeyed root channels.' : ''));
+    }
+
     Plugin.register(ID, {
         title: 'Bedrock First Person Preview', author: 'Blockbench FP contributors',
         description: 'Preview Bedrock attachables with a fixed first-person projection and automatic vanilla idle-player scale and bone frames.',
-        icon: ICON, version: '0.4.0', min_version: '4.12.0', variant: 'both',
+        icon: ICON, version: '0.5.4', min_version: '4.12.0', variant: 'both',
         tags: ['Minecraft: Bedrock Edition', 'Animation'],
         onload() {
             style = Blockbench.addCSS(`
@@ -371,6 +529,8 @@
                 #panel_first_person_workbench .fpw_label { display: block; margin-top: 14px; font-weight: 600; }
                 #panel_first_person_workbench button { display: block; box-sizing: border-box; width: 100%; height: auto; min-height: 28px; padding: 4px 8px; white-space: normal; line-height: 1.5; }
                 #panel_first_person_workbench select { box-sizing: border-box; width: 100%; min-width: 0; margin: 8px 0; }
+                #panel_first_person_workbench .fpw_remap { display: flex; align-items: center; gap: 6px; }
+                #panel_first_person_workbench .fpw_remap > * { flex: 1; min-width: 0; }
             `);
             panel = new Panel(ID, {
                 name: 'Bedrock First Person Preview', icon: ICON, condition: () => Format.id === 'bedrock' && Modes.animate,
@@ -378,7 +538,8 @@
                 component: {
                     data() { return state; },
                     methods: {
-                        toggle() { session ? stop() : start(); }, refresh, changeBinding, centerBone
+                        toggle() { session ? stop() : start(); }, refresh, changeBinding, centerBone,
+                        mirrorAnimation() { transformAnimation(true); }, remapAnimation() { transformAnimation(false); }
                     },
                     template: `<div class="fpw_body">
                         <button class="fpw_primary" @click="toggle">{{ active ? 'Stop first-person preview' : 'Start first-person preview' }}</button>
@@ -391,6 +552,15 @@
                         <p class="fpw_hint">Override all root bindings in this preview. Saved bone bindings stay unchanged.</p>
                         <button :disabled="!active" @click="centerBone">Center selected bone upright</button>
                         <p class="fpw_hint">Writes position and rotation keys at the playhead. Centers the bone pivot at its current depth and makes it upright.</p>
+                        <button :disabled="!active" @click="mirrorAnimation">Mirror current animation</button>
+                        <p class="fpw_hint">Mirrors the current animation horizontally on the screen based on the selected binding.</p>
+                        <div class="fpw_remap">
+                            <select id="fpw_remap" v-model="remapTarget" aria-label="Destination binding">
+                                <option v-for="bone in ownerBones" :key="bone" :value="bone">{{ bone }}</option>
+                            </select>
+                            <button :disabled="!active" @click="remapAnimation">Remap animation</button>
+                        </div>
+                        <p class="fpw_hint">Remaps the current animation to the selected binding based on the binding you already have previewed.</p>
                         <p v-if="notice" class="fpw_hint" role="status">{{ notice }}</p>
                     </div>`
                 }

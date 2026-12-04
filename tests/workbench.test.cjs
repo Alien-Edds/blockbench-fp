@@ -41,7 +41,7 @@ function setup({multi = false} = {}) {
                     g.mesh.rotation.z += r[2]*Math.PI/180;
                 }
             }
-            g.mesh.scale.set(1,1,1);
+            g.mesh.scale.fromArray(g.animator?.interpolate('scale') || [1,1,1]);
             g.mesh.updateMatrix();
         }
     }
@@ -87,7 +87,7 @@ function setup({multi = false} = {}) {
         template: panelOptions.component.template, emit, toggle() { action.click(); },
         group(name, binding, origin = [0,24,0]) {
             const mesh = new THREE.Group(); mesh.position.fromArray(origin); project.model_3d.add(mesh);
-            const group = {name, parent: 'root', bedrock_binding: binding, origin, rotation: [0,0,0], mesh, sampleOffset: new THREE.Vector3()};
+            const group = {uuid: 'group_' + project.groups.length, name, parent: 'root', bedrock_binding: binding, origin, rotation: [0,0,0], mesh, sampleOffset: new THREE.Vector3()};
             group.preview_controller = {updateTransform() { mesh.position.fromArray(origin); mesh.rotation.set(0,0,0); }};
             project.groups.push(group); return group;
         }
@@ -100,19 +100,29 @@ function closeVector(actual, expected) {
 function animateBone(h, g) {
     const edits = [];
     const animator = {
-        position: [], rotation: [], muted: {}, select() {},
+        position: [], rotation: [], scale: [], muted: {}, select() {},
         interpolate(channel) {
+            const scalar = value => Number.isFinite(Number(value)) ? Number(value) : vm.runInNewContext(value, {
+                math: {sin: angle => Math.sin(angle * Math.PI / 180)}, q: {life_time: h.api.lifeTime || 0, anim_time: h.api.Timeline.time}
+            });
             const k = this[channel].find(k => k.time === h.api.Timeline.time);
-            return k ? ['x', 'y', 'z'].map(axis => k.data_points[0][axis]) : false;
+            if (k) return ['x', 'y', 'z'].map(axis => scalar(k.data_points[0][axis]));
+            const sorted = this[channel].slice().sort((a, b) => a.time - b.time);
+            const before = sorted.filter(k => k.time <= h.api.Timeline.time).at(-1) || sorted[0];
+            const after = sorted.find(k => k.time >= h.api.Timeline.time) || sorted.at(-1);
+            if (!before) return false;
+            const t = before === after ? 0 : (h.api.Timeline.time - before.time) / (after.time - before.time);
+            return ['x', 'y', 'z'].map(axis => scalar(before.data_points[0][axis]) * (1-t) + scalar(after.data_points[0][axis]) * t);
         },
         createKeyframe(value, time, channel) {
-            const key = {time, channel, data_points: [value], extend(data) { this.data_points = data.data_points; }};
+            const key = {time, channel, data_points: [value], extend(data) { Object.assign(this, data); },
+                remove() { animator[channel].splice(animator[channel].indexOf(this), 1); }};
             this[channel].push(key); return key;
         }
     };
     g.animator = animator;
     h.api.Group.first_selected = g;
-    h.api.Animation = {selected: {getBoneAnimator: () => animator}};
+    h.api.Animation = {selected: {animators: {[g.uuid]: animator}, getBoneAnimator: () => animator}};
     h.api.Timeline = {time: 0.5, pause() {}, snapTime: t => t, setTime(t) { this.time = t; }};
     h.api.Undo = {initEdit(data) { edits.push({before: JSON.stringify(data)}); }, finishEdit(label, data) {
         edits.at(-1).after = JSON.stringify(data); edits.at(-1).label = label;
@@ -171,6 +181,250 @@ test('centering requires an active preview, bone, animation, and writable animat
     h.methods.centerBone(); assert.match(h.messages.at(-1), /Select an animation/);
     const {animator, edits} = animateBone(h, g); animator.muted.rotation = true;
     h.methods.centerBone(); assert.match(h.messages.at(-1), /unmuted/); assert.equal(edits.length, 0);
+});
+
+test('remapping preserves world transforms at existing key times for destination bindings', () => {
+    for (const destination of ['waist', 'leftItem', 'root', 'head', 'rightLeg']) {
+        for (const named of [false, true]) {
+            const h = setup();
+            const g = h.group(named ? 'rightItem' : 'weapon', named ? '' : "'rightItem'", [3, 28, 2]);
+            g.rotation = [12, 23, 34];
+            const {animator, edits} = animateBone(h, g);
+            h.api.Animation.selected.length = 1;
+            for (const t of [0, 0.5, 1]) {
+                animator.createKeyframe({x: 2 + t, y: -3 * t, z: 8}, t, 'position');
+                animator.createKeyframe({x: 15, y: 40 * t, z: 80}, t, 'rotation');
+                animator.createKeyframe({x: 1.2, y: 0.8, z: 1.5}, t, 'scale');
+            }
+            h.toggle();
+            const sample = () => [0, 0.5, 1].map(t => {
+                h.api.Timeline.time = t; h.api.Animator.preview(); return g.mesh.matrixWorld.toArray();
+            });
+            const before = sample(); h.api.Timeline.time = 0.5;
+            h.state.remapTarget = destination; h.methods.remapAnimation();
+            assert.match(h.state.notice, /Remapped animation/);
+            sample().forEach((matrix, i) => closeVector(matrix, before[i]));
+            assert.equal(h.state.bindingOverride, destination);
+            assert.equal(edits.length, 1);
+            assert.equal(h.api.Timeline.time, 1);
+            assert.equal(g.bedrock_binding, named ? '' : "'rightItem'");
+            assert.deepEqual(g.origin, [3, 28, 2]);
+        }
+    }
+});
+
+test('remapping uses the preview override rather than the authored binding in both directions', () => {
+    for (const source of ['waist', 'rightItem', 'leftItem', 'head']) {
+        for (const destination of ['waist', 'rightItem', 'leftItem', 'head']) {
+            if (source === destination) continue;
+            const h = setup(); const g = h.group('weapon', "'rightItem'", [3, 28, 2]);
+            g.rotation = [12, 23, 34];
+            const {animator} = animateBone(h, g);
+            for (const time of [0, 0.1875, 1]) {
+                animator.createKeyframe({x: time * 6, y: 2, z: time * 10}, time, 'position');
+                animator.createKeyframe({x: time * 140, y: time * 9, z: time * 96}, time, 'rotation');
+            }
+            h.state.bindingOverride = source; h.toggle();
+            const sample = () => [0, 0.1875, 1].map(time => {
+                h.api.Timeline.time = time; h.api.Animator.preview(); return g.mesh.matrixWorld.toArray();
+            });
+            const before = sample();
+            const keys = [...animator.position, ...animator.rotation];
+            h.state.remapTarget = destination; h.methods.remapAnimation();
+            assert.match(h.state.notice, /Remapped animation/);
+            sample().forEach((matrix, i) => closeVector(matrix, before[i]));
+            assert.equal(h.state.bindingOverride, destination);
+            assert.equal(g.bedrock_binding, "'rightItem'");
+            assert.deepEqual([...animator.position, ...animator.rotation], keys);
+            assert.equal(animator.scale.length, 0);
+        }
+    }
+});
+
+test('mirror reflects motion without changing scale and a second mirror restores it', () => {
+    const h = setup(); const g = h.group('weapon', "'waist'");
+    const {animator} = animateBone(h, g);
+    animator.createKeyframe({x: 8, y: 4, z: 3}, 0.5, 'position');
+    animator.createKeyframe({x: 10, y: 20, z: 30}, 0.5, 'rotation');
+    animator.createKeyframe({x: 1.2, y: 0.8, z: 1.5}, 0.5, 'scale');
+    const scale = JSON.stringify(animator.scale);
+    h.toggle();
+    const before = g.mesh.matrixWorld.clone();
+    h.methods.mirrorAnimation();
+    assert.match(h.state.notice, /Mirrored animation/);
+    const reflection = new THREE.Matrix4().makeScale(-1, 1, 1);
+    closeVector(g.mesh.matrixWorld.toArray(), before.clone().premultiply(reflection).multiply(reflection).toArray());
+    assert.equal(JSON.stringify(animator.scale), scale);
+    assert.doesNotMatch(h.template, /mirrorModel|Also mirror model shape/);
+    h.methods.mirrorAnimation();
+    closeVector(g.mesh.matrixWorld.toArray(), before.toArray());
+    assert.equal(h.api.Timeline.time, 0.5);
+});
+
+test('time-zero holding poses mirror around screen center for offset and rotated bindings', () => {
+    for (const binding of ['leftItem', 'rightItem', 'waist', 'head']) {
+        for (const restRotation of [[0, 0, 0], [12, 23, 34]]) {
+            const h = setup(); const g = h.group('root', "'rightItem'", [3, 28, 2]);
+            g.rotation = restRotation;
+            const {animator} = animateBone(h, g);
+            h.api.Animation.selected.length = 0;
+            const p = animator.createKeyframe({x:'-17.51351', y:'16.88417 + math.sin(q.life_time * 45.0) * 0.5', z:'-26.45838'}, 0, 'position');
+            const r = animator.createKeyframe({x:'255.2699', y:'-16.4386', z:'-171.811'}, 0, 'rotation');
+            const scale = animator.createKeyframe({x:1.2, y:0.8, z:1.5}, 0, 'scale');
+            const scaleBefore = JSON.stringify(scale);
+            h.state.bindingOverride = binding; h.toggle();
+            const sample = () => [0, 1, 2, 5].map(t => {
+                h.api.lifeTime = t; h.api.Animator.preview(); return g.mesh.matrixWorld.clone();
+            });
+            const before = sample();
+            h.methods.mirrorAnimation();
+            assert.match(h.state.notice, /Mirrored animation holding pose/);
+            const reflection = new THREE.Matrix4().makeScale(-1, 1, 1);
+            sample().forEach((matrix, i) => closeVector(matrix.toArray(), before[i].clone().premultiply(reflection).multiply(reflection).toArray()));
+            assert.equal(animator.position.length, 1); assert.equal(animator.position[0], p);
+            assert.equal(animator.rotation.length, 1); assert.equal(animator.rotation[0], r);
+            assert.equal(JSON.stringify(scale), scaleBefore);
+            h.methods.mirrorAnimation();
+            sample().forEach((matrix, i) => closeVector(matrix.toArray(), before[i].toArray()));
+        }
+    }
+});
+
+test('animation tools reject unsupported inputs without editing keys', () => {
+    const h = setup(); h.methods.mirrorAnimation(); assert.match(h.state.notice, /Start first-person/);
+    const g = h.group('weapon', "'rightItem'");
+    const {animator, edits} = animateBone(h, g); h.toggle();
+    const key = animator.createKeyframe({x: 'q.anim_time', y: 0, z: 0}, 0, 'rotation');
+    const before = JSON.stringify(animator.rotation);
+    h.methods.mirrorAnimation(); assert.match(h.state.notice, /Molang/);
+    assert.equal(JSON.stringify(animator.rotation), before);
+    key.data_points[0].x = 1; animator.muted.rotation = true;
+    h.methods.remapAnimation(); assert.match(h.state.notice, /unmuted/);
+    animator.muted.rotation = false; h.state.remapTarget = 'rightItem';
+    h.methods.remapAnimation(); assert.match(h.state.notice, /same/);
+    assert.equal(edits.length, 0);
+});
+
+test('halberd position bob remains a live Molang expression after remapping', () => {
+    for (const source of ['waist', 'rightItem']) {
+        for (const destination of ['waist', 'rightItem', 'leftItem', 'head']) {
+            if (source === destination) continue;
+            const h = setup(); const g = h.group('root', "'rightItem'");
+            const {animator} = animateBone(h, g);
+            const position = animator.createKeyframe({x: '-17.51351', y: '16.88417 + math.sin(q.life_time * 45.0) * 0.5', z: '-26.45838'}, 0, 'position');
+            position.interpolation = 'bezier';
+            position.bezier_left_value = [1, 2, 3]; position.bezier_right_value = [-1, -2, -3];
+            animator.createKeyframe({x: '255.2699', y: '-16.4386', z: '-171.811'}, 0, 'rotation');
+            h.state.bindingOverride = source; h.toggle();
+            const sample = () => [0, 1, 2, 5, 9].map(lifeTime => {
+                h.api.lifeTime = lifeTime; h.api.Animator.preview(); return g.mesh.matrixWorld.toArray();
+            });
+            const before = sample();
+            h.state.remapTarget = destination; h.methods.remapAnimation();
+            assert.match(h.state.notice, /Remapped animation/);
+            assert.equal(animator.position.length, 1); assert.equal(animator.position[0], position);
+            assert.equal(position.time, 0); assert.equal(position.interpolation, 'bezier');
+            assert.ok(Object.values(position.data_points[0]).some(value => String(value).includes('math.sin(q.life_time * 45.0)')));
+            sample().forEach((matrix, i) => closeVector(matrix, before[i]));
+            assert.ok(position.bezier_left_value.every(Number.isFinite));
+            assert.equal(animator.scale.length, 0);
+        }
+    }
+});
+
+test('position scripts and context-dependent expressions are rejected without edits', () => {
+    for (const expression of ['v.test = 2; return v.test;', 'this + 1', 'math.random(0, 1)', 'math.die_roll(2, 0, 1)']) {
+        const h = setup(); const g = h.group('root', "'waist'");
+        const {animator, edits} = animateBone(h, g); h.toggle();
+        animator.createKeyframe({x: 0, y: expression, z: 0}, 0, 'position');
+        h.methods.remapAnimation();
+        assert.match(h.state.notice, /cannot be converted safely/);
+        assert.equal(edits.length, 0);
+        assert.equal(animator.position[0].data_points[0].y, expression);
+    }
+});
+
+test('mirror and remap retain sparse key objects, channel times, interpolation, and pre/post points', () => {
+    for (const method of ['mirrorAnimation', 'remapAnimation']) {
+        const h = setup(); const g = h.group('weapon', "'rightItem'");
+        const {animator} = animateBone(h, g);
+        for (const channel of ['position', 'rotation', 'scale']) {
+            for (const time of channel === 'position' ? [0.15, 0.7] : [0.2, 1.3]) {
+                const key = animator.createKeyframe({x: 1, y: 2, z: 3}, time, channel);
+                key.interpolation = channel === 'position' ? 'bezier' : 'catmullrom';
+                key.data_points.push({x: 4, y: 5, z: 6});
+                key.bezier_left_time = [-0.1, -0.2, -0.3];
+                key.bezier_right_time = [0.1, 0.2, 0.3];
+                key.bezier_left_value = [1, 2, 3]; key.bezier_right_value = [3, 2, 1];
+            }
+        }
+        const topology = ['position', 'rotation', 'scale'].map(c => animator[c].slice());
+        const metadata = topology.flat().map(k => JSON.stringify([k.time, k.interpolation, k.data_points.length, k.bezier_left_time, k.bezier_right_time]));
+        h.toggle(); h.state.remapTarget = 'waist'; h.methods[method]();
+        assert.match(h.state.notice, /using existing keyframes/);
+        assert.doesNotMatch(h.state.notice, /fps|Added/);
+        ['position', 'rotation', 'scale'].forEach((c, i) => {
+            assert.equal(animator[c].length, topology[i].length);
+            animator[c].forEach((k, j) => assert.equal(k, topology[i][j]));
+        });
+        assert.deepEqual(topology.flat().map(k => JSON.stringify([k.time, k.interpolation, k.data_points.length, k.bezier_left_time, k.bezier_right_time])), metadata);
+        assert.equal(h.api.Timeline.time, 0.5);
+    }
+});
+
+test('remapping unkeyed channels adds only a necessary constant key', () => {
+    const h = setup(); const g = h.group('weapon', "'rightItem'");
+    const {animator} = animateBone(h, g);
+    const position = animator.createKeyframe({x: 2, y: 3, z: 4}, 0.75, 'position');
+    h.api.Animation.selected.length = 100;
+    h.state.remapTarget = 'waist'; h.toggle(); h.methods.remapAnimation();
+    assert.equal(animator.position.length, 1); assert.equal(animator.position[0], position);
+    assert.equal(animator.rotation.length, 1); assert.equal(animator.rotation[0].time, 0);
+    assert.equal(animator.scale.length, 0);
+    assert.match(h.state.notice, /Added 1 constant keys/);
+});
+
+test('waist mirror keeps holding and halberd attack additive without adding scale or rest offsets', () => {
+    const h = setup(); const g = h.group('root', "'waist'");
+    const holding = animateBone(h, g).animator;
+    const holdingAnimation = h.api.Animation.selected;
+    holding.createKeyframe({x: 4, y: -8, z: 12}, 0, 'position');
+    holding.createKeyframe({x: 20, y: 40, z: 60}, 0, 'rotation');
+    const attack = animateBone(h, g).animator;
+    const attackAnimation = h.api.Animation.selected;
+    const frames = [
+        [0, [0, 0, 0], [0, 0, 0]],
+        [0.0625, [0, 0, 0], [-1.7217, -4.0083, 22.8768]],
+        [0.1875, [-6, 0, 10], [140.1603, 9.717, 96.272]],
+        [1, [0, 0, 0], [0, 0, 0]]
+    ];
+    frames.forEach(([t, p, r]) => {
+        attack.createKeyframe({x: p[0], y: p[1], z: p[2]}, t, 'position');
+        attack.createKeyframe({x: r[0], y: r[1], z: r[2]}, t, 'rotation');
+    });
+    h.state.bindingOverride = 'waist'; h.toggle();
+    const sample = t => {
+        h.api.Timeline.time = t;
+        const p = holding.interpolate('position').map((v, i) => v + attack.interpolate('position')[i] + g.origin[i]);
+        const r = holding.interpolate('rotation').map((v, i) => (v + attack.interpolate('rotation')[i]) * Math.PI / 180);
+        return g.mesh.parent.matrixWorld.clone().multiply(new THREE.Matrix4().compose(
+            new THREE.Vector3(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...r, 'ZYX')), new THREE.Vector3(1, 1, 1)));
+    };
+    const times = [0, 0.03, 0.0625, 0.12, 0.1875, 0.6, 1];
+    const before = times.map(sample);
+    h.api.Animation.selected = holdingAnimation; g.animator = holding;
+    h.methods.mirrorAnimation();
+    h.api.Animation.selected = attackAnimation; g.animator = attack;
+    h.methods.mirrorAnimation();
+    assert.match(h.state.notice, /Mirrored animation motion/);
+    const reflection = new THREE.Matrix4().makeScale(-1, 1, 1);
+    times.forEach((t, i) => closeVector(sample(t).toArray(), before[i].clone().premultiply(reflection).multiply(reflection).toArray()));
+    assert.equal(holding.scale.length, 0); assert.equal(attack.scale.length, 0);
+    assert.equal(attack.position.length, 4); assert.equal(attack.rotation.length, 4);
+    closeVector(Object.values(attack.position[0].data_points[0]), [0, 0, 0]);
+    closeVector(Object.values(attack.rotation[0].data_points[0]), [0, 0, 0]);
+    closeVector(Object.values(attack.position[2].data_points[0]), [6, 0, 10]);
+    closeVector(Object.values(attack.rotation[2].data_points[0]), [140.1603, -9.717, -96.272]);
 });
 
 test('uses automatic vanilla scale with no calibration controls or scale drift', () => {

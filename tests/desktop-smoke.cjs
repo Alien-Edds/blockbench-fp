@@ -161,6 +161,128 @@ async function main() {
         assert.equal(centering.childUndo, true);
         assert.equal(centering.binding, 'q.item_slot_to_bone_name(c.item_slot)');
         console.log('All binding overrides, upright centering, descendant transforms, key reuse, and undo verified');
+        const transforms = await evaluate(`(() => {
+            const vm = Panels.first_person_workbench.inside_vue;
+            const animation = Animation.selected;
+            const root = Group.all[0];
+            const animator = animation.getBoneAnimator(root);
+            const channels = ['position', 'rotation', 'scale'];
+            channels.forEach(c => [...animator[c]].forEach(k => k.remove()));
+            animation.length = 1; animation.snapping = 20;
+            [[0, [3, 4, 5], [15, 30, 40]], [0.45, [8, -3, 12], [80, -40, 120]], [1, [-2, 8, 3], [170, 60, 200]]].forEach(([t, p, r]) => {
+                animator.createKeyframe({x:p[0], y:p[1], z:p[2]}, t, 'position', false, false);
+                animator.createKeyframe({x:r[0], y:r[1], z:r[2]}, t, 'rotation', false, false);
+                animator.createKeyframe({x:1.2, y:0.8, z:1.5, uniform:false}, t, 'scale', false, false);
+            });
+            root.rotation = [12, 23, 34]; root.preview_controller.updateTransform(root);
+            const times = [0, 0.45, 1];
+            const sample = () => times.map(t => {
+                Timeline.setTime(t); Animator.preview(); root.mesh.updateWorldMatrix(true, true);
+                return root.mesh.matrixWorld.clone();
+            });
+            const error = (a, b) => Math.max(...a.elements.map((v,i) => Math.abs(v-b.elements[i])));
+            vm.bindingOverride = 'rightItem'; vm.changeBinding();
+            const initial = sample();
+            const original = JSON.stringify(animation.getUndoCopy());
+            const topology = () => JSON.stringify(channels.map(c => animator[c].map(k => [k.uuid, k.time, k.interpolation, k.data_points.length])));
+            const originalTopology = topology();
+            let remapError = 0;
+            for (const target of vm.ownerBones.filter(b => b !== 'rightItem')) {
+                vm.remapTarget = target; vm.remapAnimation();
+                if (!vm.notice.startsWith('Remapped')) throw new Error(vm.notice);
+                if (topology() !== originalTopology) throw new Error('Remap replaced existing keys or changed key timing');
+                sample().forEach((m, i) => remapError = Math.max(remapError, error(m, initial[i])));
+                Undo.undo();
+                if (JSON.stringify(animation.getUndoCopy()) !== original) throw new Error('Remap undo changed animation');
+                vm.bindingOverride = 'rightItem'; vm.changeBinding();
+            }
+            root.rotation = [0, 0, 0]; root.preview_controller.updateTransform(root);
+            vm.bindingOverride = 'waist'; vm.changeBinding();
+            const mirrorInitial = sample();
+            const originalScale = JSON.stringify(animator.scale.map(k => k.getUndoCopy()));
+            vm.mirrorAnimation();
+            if (!vm.notice.startsWith('Mirrored')) throw new Error(vm.notice);
+            if (topology() !== originalTopology) throw new Error('Mirror replaced existing keys or changed key timing');
+            const reflection = new THREE.Matrix4().makeScale(-1, 1, 1);
+            let mirrorError = 0;
+            sample().forEach((m, i) => mirrorError = Math.max(mirrorError, error(m, mirrorInitial[i].clone().premultiply(reflection).multiply(reflection))));
+            if (JSON.stringify(animator.scale.map(k => k.getUndoCopy())) !== originalScale) throw new Error('Mirror changed scale keys');
+            vm.mirrorAnimation();
+            let twiceError = 0;
+            sample().forEach((m, i) => twiceError = Math.max(twiceError, error(m, mirrorInitial[i])));
+            Undo.undo(); Undo.undo();
+            const undo = JSON.stringify(animation.getUndoCopy()) === original;
+            animator.rotation[0].data_points[0].x = 'q.anim_time * 2';
+            vm.mirrorAnimation();
+            const rejected = /Molang/.test(vm.notice);
+            animator.rotation[0].data_points[0].x = 15;
+            return {remapError, mirrorError, twiceError, undo, rejected};
+        })()`);
+        assert.ok(transforms.remapError < 1e-5, JSON.stringify(transforms));
+        assert.ok(transforms.mirrorError < 1e-5, JSON.stringify(transforms));
+        assert.ok(transforms.twiceError < 1e-5, JSON.stringify(transforms));
+        assert.equal(transforms.undo, true);
+        assert.equal(transforms.rejected, true);
+        console.log('Existing key preservation, remapping across all bindings, mirror, double mirror, undo, and expression guards verified', transforms);
+        const symbolic = await evaluate(`(() => {
+            const vm = Panels.first_person_workbench.inside_vue;
+            const animation = Animation.selected, root = Group.all[0];
+            const animator = animation.getBoneAnimator(root);
+            ['position', 'rotation', 'scale'].forEach(c => [...animator[c]].forEach(k => k.remove()));
+            animator.createKeyframe({x:'-17.51351', y:'16.88417 + math.sin(q.life_time * 45.0) * 0.5', z:'-26.45838'}, 0, 'position', false, false);
+            animator.createKeyframe({x:'255.2699', y:'-16.4386', z:'-171.811'}, 0, 'rotation', false, false);
+            const original = JSON.stringify(animation.getUndoCopy());
+            const globals = Animator.MolangParser.global_variables;
+            const descriptor = Object.getOwnPropertyDescriptor(globals, 'query.life_time');
+            const times = [0, 1, 2, 5, 9];
+            const sample = () => times.map(time => {
+                Object.defineProperty(globals, 'query.life_time', {configurable:true, enumerable:true, writable:true, value:time});
+                Timeline.setTime(0); Animator.preview(); root.mesh.updateWorldMatrix(true, true);
+                return root.mesh.matrixWorld.toArray();
+            });
+            try {
+                vm.bindingOverride = 'waist'; vm.changeBinding();
+                const before = sample();
+                const bobDistance = Math.abs(before[0][13] - before[2][13]);
+                let maxError = 0;
+                for (const target of ['rightItem', 'leftItem', 'head']) {
+                    vm.remapTarget = target; vm.remapAnimation();
+                    if (!vm.notice.startsWith('Remapped')) throw new Error(vm.notice);
+                    if (animator.position.length !== 1 || animator.rotation.length !== 1 || animator.scale.length) throw new Error('Changed halberd key counts');
+                    if (!animator.position[0].data_points.some(p => ['x','y','z'].some(axis => p[axis].includes('math.sin(q.life_time * 45.0)')))) throw new Error('Baked the halberd expression');
+                    sample().forEach((m, i) => m.forEach((v, j) => maxError = Math.max(maxError, Math.abs(v - before[i][j]))));
+                    Undo.undo();
+                    if (JSON.stringify(animation.getUndoCopy()) !== original) throw new Error('Expression undo failed');
+                    vm.bindingOverride = 'waist'; vm.changeBinding();
+                }
+                animation.length = 0;
+                root.rotation = [12, 23, 34]; root.preview_controller.updateTransform(root);
+                let holdingMirrorError = 0;
+                const holdingOriginal = JSON.stringify(animation.getUndoCopy());
+                for (const binding of ['leftItem', 'rightItem', 'waist']) {
+                    vm.bindingOverride = binding; vm.changeBinding();
+                    const heldBefore = sample();
+                    vm.mirrorAnimation();
+                    if (!vm.notice.startsWith('Mirrored animation holding pose')) throw new Error(vm.notice);
+                    const reflection = new THREE.Matrix4().makeScale(-1, 1, 1);
+                    sample().forEach((m, i) => {
+                        const expected = new THREE.Matrix4().fromArray(heldBefore[i]).premultiply(reflection).multiply(reflection).elements;
+                        m.forEach((v, j) => holdingMirrorError = Math.max(holdingMirrorError, Math.abs(v - expected[j])));
+                    });
+                    if (animator.position.length !== 1 || animator.rotation.length !== 1 || animator.scale.length) throw new Error('Holding mirror changed key counts or scale');
+                    Undo.undo();
+                    if (JSON.stringify(animation.getUndoCopy()) !== holdingOriginal) throw new Error('Holding mirror undo failed');
+                }
+                return {maxError, bobDistance, holdingMirrorError};
+            } finally {
+                if (descriptor) Object.defineProperty(globals, 'query.life_time', descriptor);
+                else delete globals['query.life_time'];
+            }
+        })()`);
+        assert.ok(symbolic.maxError < 1e-5, JSON.stringify(symbolic));
+        assert.ok(symbolic.bobDistance > 0.1, JSON.stringify(symbolic));
+        assert.ok(symbolic.holdingMirrorError < 1e-5, JSON.stringify(symbolic));
+        console.log('Live halberd Molang bob, remap key preservation, and undo verified', symbolic);
         const image = await send('Page.captureScreenshot', {format: 'png'});
         const layouts = await evaluate(`(() => {
             const panel = Panels.first_person_workbench.node;
